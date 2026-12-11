@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 import { Line } from "react-chartjs-2";
 import {
   Chart as ChartJS,
@@ -67,94 +67,39 @@ function getMetricsMap(t) {
   };
 }
 
-// Generiere Platzhalter-Daten für bessere Darstellung
-// @ts-ignore
-function generatePlaceholderData(sensorType, isLiveMode, daysRange = 1) {
-  const now = new Date();
-  
-  // Für Gärung im History-Modus: 30 Tage mit 2 Messungen pro Tag
-  if (sensorType === "gaerung" && !isLiveMode) {
-    const dataPoints = daysRange * 2; // 2 Messungen pro Tag
-    const intervalHours = 12; // alle 12 Stunden
-    const placeholderData = [];
-    
-    for (let i = 0; i < dataPoints; i++) {
-      const timestamp = new Date(now.getTime() - (dataPoints - i - 1) * intervalHours * 60 * 60000);
-      placeholderData.push({
-        timestamp: timestamp.toISOString(),
-        temperatur: 18 + Math.sin(i / 5) * 2 + Math.random() * 0.5,
-        druck: 0.8 + Math.sin(i / 8) * 0.2 + Math.random() * 0.05,
-        stammwuerze: 12 - (i / dataPoints) * 2 + Math.random() * 0.3,
-        alkohol: (i / dataPoints) * 5 + Math.random() * 0.2,
-        restextrakt: 4 - (i / dataPoints) * 1.5 + Math.random() * 0.2,
-      });
-    }
-    return placeholderData;
-  }
-  
-  // Standard: Live oder Maischen Historie
-  const dataPoints = isLiveMode ? 20 : 48; // 20 Punkte für Live, 48 für Historie
-  const intervalMinutes = isLiveMode ? 5 : 30; // 5 Min für Live, 30 Min für Historie
-  
-  const placeholderData = [];
-  
-  for (let i = 0; i < dataPoints; i++) {
-    const timestamp = new Date(now.getTime() - (dataPoints - i - 1) * intervalMinutes * 60000);
-    
-    if (sensorType === "gaerung") {
-      placeholderData.push({
-        timestamp: timestamp.toISOString(),
-        temperatur: 18 + Math.sin(i / 5) * 2 + Math.random() * 0.5,
-        druck: 0.8 + Math.sin(i / 8) * 0.2 + Math.random() * 0.05,
-        stammwuerze: 12 - (i / dataPoints) * 2 + Math.random() * 0.3,
-        alkohol: (i / dataPoints) * 5 + Math.random() * 0.2,
-        restextrakt: 4 - (i / dataPoints) * 1.5 + Math.random() * 0.2,
-      });
-    } else if (sensorType === "maischen") {
-      placeholderData.push({
-        timestamp: timestamp.toISOString(),
-        temperatur: 65 + Math.sin(i / 4) * 5 + Math.random() * 1,
-        fuellstand: 85 - (i / dataPoints) * 10 + Math.random() * 2,
-        stammwuerze: 11 + Math.sin(i / 6) * 2 + Math.random() * 0.5,
-      });
-    }
-  }
-  
-  return placeholderData;
-}
-
-
-
 // @ts-ignore
 export function SensorChart({ sensorType, title, icon }) {
   const normalizedType = normalizeSensorType(sensorType);
-  // Gärung startet im History-Modus, Maischen im Live-Modus
-  const [isLiveMode, setIsLiveMode] = useState(normalizedType !== "gaerung");
+  const isFermentation = normalizedType === "gaerung";
+  const [isLiveMode, setIsLiveMode] = useState(true);
   const [selectedDate, setSelectedDate] = useState(new Date());
+  const [selectedProcess, setSelectedProcess] = useState<string>();
   const { t } = useLanguage();
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const dateInputRef = React.useRef<HTMLInputElement>(null);
-  // @ts-ignore
-  const metrics = getMetricsMap(t)[normalizedType] || [];
-  
-  // Gärung zeigt 30 Tage, Maischen zeigt 1 Tag
-  const daysRange = (normalizedType === "gaerung" && !isLiveMode) ? 30 : 1;
-  console.log('🎯 SensorChart render:', { sensorType, normalizedType, isLiveMode, daysRange });
-  
-  const { data, isLoading } = useSensorData(normalizedType, isLiveMode, selectedDate, daysRange);
-
-  // Verwende echte Daten wenn vorhanden, sonst Platzhalter
-  const hasRealData = data && data.length > 0;
-  const displayData = hasRealData ? data : generatePlaceholderData(normalizedType, isLiveMode, daysRange);
-  const isPlaceholder = !hasRealData;
+  const daysRange = isFermentation && !isLiveMode ? 30 : 1;
+  const { data: response, isLoading, isPlaceholderData, isError } = useSensorData(normalizedType, isLiveMode, selectedDate, daysRange, selectedProcess);
+  const { data, connectionStatus, processes, selectedProcessId, incomplete } = response ?? {};
+  const activeProcess = processes?.find(process => process.id === selectedProcessId);
+  const metrics = useMemo(() => {
+    const defaults = getMetricsMap(t);
+    if (!isFermentation) return defaults.maischen;
+    return (response?.metrics ?? []).map((metric, index) => {
+      const style = defaults.gaerung.find(item => item.key === metric.key);
+      return {
+        ...metric,
+        label: style?.label ?? metric.label,
+        color: style?.color ?? defaults.gaerung[index % defaults.gaerung.length].color,
+        icon: style?.icon ?? <Activity className="w-4 h-4" />,
+      };
+    });
+  }, [isFermentation, response?.metrics, t]);
 
   const processedData = useMemo(() => {
-    if (!displayData || displayData.length === 0) return [];
-
-    if (!isLiveMode) {
-      // @ts-ignore
-      const sorted = displayData.slice().sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+    if (!data?.length) return [];
+    const sorted = data.slice().sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+    if (!isLiveMode && !isFermentation) {
       const halfHourlyMap = new Map();
 
       sorted.forEach((d) => {
@@ -169,13 +114,12 @@ export function SensorChart({ sensorType, title, icon }) {
       return Array.from(halfHourlyMap.values());
     }
 
-    // @ts-ignore
-    return displayData.slice().sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-  }, [displayData, isLiveMode]);
+    return sorted;
+  }, [data, isLiveMode, isFermentation]);
 
   const chartData = useMemo(() => {
     const datasets = metrics.map((metric: { key: string; label: any; color: string; }) => {
-      const points = processedData.map((d) => {
+      const points = processedData.filter(d => Object.hasOwn(d, metric.key)).map((d) => {
         const raw = d[metric.key];
         const val = typeof raw === "string" ? parseFloat(raw) : raw;
 
@@ -261,17 +205,32 @@ export function SensorChart({ sensorType, title, icon }) {
     },
   }), [isDark, isLiveMode, metrics, normalizedType]);
 
-  const latest = processedData[processedData.length - 1] || {};
-  // @ts-ignore
-  const getValue = (key, unit) => {
-    const raw = latest[key];
-    const num = typeof raw === "string" ? parseFloat(raw) : raw;
-    return num != null && !isNaN(num) ? `${key === "dauer" ? (num / 60).toFixed(1) : num.toFixed(1)}${unit}` : "-";
-  };
+  const latest = processedData[processedData.length - 1];
+  const loading = isLoading || isPlaceholderData;
+  const status = isError || (isLiveMode && connectionStatus === "disconnected") ? "disconnected"
+    : loading ? "loading"
+    : incomplete ? "partial"
+    : isLiveMode && activeProcess?.state === "completed" ? "completed"
+    : isLiveMode && connectionStatus === "stale" ? "stale"
+    : !latest ? "empty"
+    : isLiveMode ? "live" : undefined;
+  const latestByMetric = useMemo(() => {
+    const readings = new Map<string, { value: number; timestamp: string }>();
+    for (const sample of processedData) {
+      for (const { key } of metrics) {
+        const raw = sample[key];
+        const numeric = typeof raw === "string" ? parseFloat(raw) : raw;
+        if (typeof numeric === "number" && Number.isFinite(numeric)) {
+          readings.set(key, { value: numeric, timestamp: sample.timestamp });
+        }
+      }
+    }
+    return readings;
+  }, [metrics, processedData]);
 
   // @ts-ignore
   return (
-      <Card className={`shadow-xl hover:shadow-2xl transition-all duration-300 border-0 bg-gradient-to-br from-card/95 to-card backdrop-blur-sm ${isPlaceholder ? "opacity-95" : ""}`}>
+      <Card className="shadow-xl hover:shadow-2xl transition-all duration-300 border-0 bg-gradient-to-br from-card/95 to-card backdrop-blur-sm">
         <CardHeader className="pb-4 space-y-4">
           <div className="flex justify-between items-center">
             <CardTitle className="flex items-center gap-3 text-2xl font-bold">
@@ -282,15 +241,34 @@ export function SensorChart({ sensorType, title, icon }) {
                 {title}
               </span>
             </CardTitle>
-            {isPlaceholder && (
-              <Badge variant="outline" className="text-xs border-amber-500/50 text-amber-600 dark:text-amber-400 px-3 py-1.5">
-                <svg className="w-3 h-3 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                Beispieldaten
+            {status && (
+              <Badge variant="outline" role="status" className="text-xs px-3 py-1.5">
+                {t(`sensors.${status}`)}
               </Badge>
             )}
           </div>
+
+          {isFermentation && !!processes?.length && (
+            <label className="flex flex-wrap items-center gap-2 text-sm">
+              <span>{t("sensors.process")}</span>
+              <select
+                className="rounded-md border bg-background px-2 py-1.5"
+                value={selectedProcess ?? selectedProcessId ?? ""}
+                onChange={event => setSelectedProcess(event.target.value || undefined)}
+              >
+                <option value="">{t("sensors.defaultProcess")}</option>
+                {processes.map(process => (
+                  <option key={process.id} value={process.id}>{process.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {isLiveMode && latest && (
+            <p className="text-xs text-muted-foreground">
+              {t("sensors.lastReading")}{" "}
+              <time dateTime={latest.timestamp}>{new Date(latest.timestamp).toLocaleString()}</time>
+            </p>
+          )}
 
           <div className="flex flex-col sm:flex-row justify-between gap-4 items-start sm:items-center">
             {/* Tab-Style Mode Switcher */}
@@ -378,7 +356,7 @@ export function SensorChart({ sensorType, title, icon }) {
                       value={selectedDate.toISOString().split("T")[0]}
                       onChange={(e) => {
                         console.log('🟢 Date changed:', e.target.value);
-                        setSelectedDate(new Date(e.target.value));
+                        if (e.target.value) setSelectedDate(new Date(e.target.value));
                       }}
                       max={new Date().toISOString().split("T")[0]}
                       min={new Date(Date.now() - (normalizedType === "gaerung" ? 365 : 30) * 24 * 60 * 60 * 1000).toISOString().split("T")[0]}
@@ -391,27 +369,36 @@ export function SensorChart({ sensorType, title, icon }) {
           </div>
 
           <div className="flex gap-4 text-sm flex-wrap pt-2 border-t border-border/50">
-            {metrics.map((m: { key: string; label: string; icon: React.ReactNode; color: string; unit: string }) => (
+            {metrics.map((m: { key: string; label: string; icon: React.ReactNode; color: string; unit: string }) => {
+              const reading = latestByMetric.get(m.key);
+              return (
                 <div key={m.key} className="flex items-center gap-2 px-3 py-2 bg-muted/50 rounded-lg hover:bg-muted transition-colors duration-200">
                   <span className="opacity-70">{m.icon}</span>
                   <div className="flex flex-col">
                     <span className="text-xs text-muted-foreground">{m.label}</span>
-                    <span className="font-semibold" style={{ color: m.color }}>{getValue(m.key, m.unit)}</span>
+                    <span className="font-semibold" style={{ color: m.color }} title={reading && new Date(reading.timestamp).toLocaleString()}>
+                      {reading ? `${reading.value.toFixed(1)} ${m.unit}` : "–"}
+                    </span>
                   </div>
                 </div>
-            ))}
+              );
+            })}
           </div>
         </CardHeader>
 
         <CardContent>
           <div className="h-[400px] p-4 bg-gradient-to-br from-muted/30 to-transparent rounded-xl">
-            {isLoading ? (
+            {loading ? (
                 <div className="flex flex-col items-center justify-center h-full gap-3">
                   <div className="animate-spin rounded-full h-10 w-10 border-3 border-primary/30 border-t-primary" />
-                  <p className="text-sm text-muted-foreground">Daten werden geladen...</p>
+                  <p className="text-sm text-muted-foreground">{t("sensors.loading")}</p>
                 </div>
             ) : (
-                <Line data={chartData} options={chartOptions} />
+                latest && metrics.length
+                  ? <Line data={chartData} options={chartOptions} />
+                  : <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                      {t(status === "disconnected" ? "sensors.unavailable" : "sensors.empty")}
+                    </div>
             )}
           </div>
         </CardContent>
