@@ -14,6 +14,7 @@ type SensorResponse = {
   selectedProcessId?: string;
   connectionStatus?: ConnectionStatus;
   incomplete?: boolean;
+  mode?: "simulation" | "production";
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -89,6 +90,8 @@ export async function fetchSensorData(
       metrics,
       selectedProcessId: typeof body.selectedProcessId === "string" ? body.selectedProcessId : undefined,
       connectionStatus: body.connectionStatus,
+      incomplete: body.incomplete === true,
+      mode: body.mode === "simulation" || body.mode === "production" ? body.mode : undefined,
     };
   }
 
@@ -123,7 +126,7 @@ export async function fetchSensorData(
     data: matchingDays.flatMap(day => day.data),
     processes: Array.from(new Map(days.flatMap(day => day.processes).map(process => [process.id, process])).values()),
     metrics: Array.from(new Map(matchingDays.flatMap(day => day.metrics).map(metric => [metric.key, metric])).values()),
-    incomplete,
+    incomplete: incomplete || matchingDays.some(day => day.incomplete),
   };
 }
 
@@ -142,6 +145,7 @@ export function useSensorData(
       data: [],
       metrics: [],
       processes: previous.processes,
+      mode: previous.mode,
     },
     refetchInterval: isLiveMode ? 10000 : false,
     enabled: !!sensorType,

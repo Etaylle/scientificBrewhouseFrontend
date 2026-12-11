@@ -80,7 +80,7 @@ export function SensorChart({ sensorType, title, icon }) {
   const dateInputRef = React.useRef<HTMLInputElement>(null);
   const daysRange = isFermentation && !isLiveMode ? 30 : 1;
   const { data: response, isLoading, isPlaceholderData, isError } = useSensorData(normalizedType, isLiveMode, selectedDate, daysRange, selectedProcess);
-  const { data, connectionStatus, processes, selectedProcessId, incomplete } = response ?? {};
+  const { data, connectionStatus, processes, selectedProcessId, incomplete, mode } = response ?? {};
   const activeProcess = processes?.find(process => process.id === selectedProcessId);
   const metrics = useMemo(() => {
     const defaults = getMetricsMap(t);
@@ -248,6 +248,9 @@ export function SensorChart({ sensorType, title, icon }) {
             )}
           </div>
 
+          {mode === "simulation" && (
+            <p className="text-sm font-medium text-muted-foreground">{t("sensors.simulation")}</p>
+          )}
           {isFermentation && !!processes?.length && (
             <label className="flex flex-wrap items-center gap-2 text-sm">
               <span>{t("sensors.process")}</span>
@@ -293,7 +296,7 @@ export function SensorChart({ sensorType, title, icon }) {
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
                 </svg>
-                {t("mode.history")}
+                {t(isFermentation ? "mode.fermentationHistory" : "mode.history")}
               </button>
             </div>
 
